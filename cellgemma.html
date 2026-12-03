@@ -1,0 +1,1279 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CellGemma 理论思路与算法过程交互式指南</title>
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Inter Font -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', '-apple-system', 'BlinkMacSystemFont', 'PingFang SC', 'Microsoft YaHei', 'sans-serif'],
+            mono: ['JetBrains Mono', 'ui-monospace', 'SFMono-Regular', 'monospace'],
+          },
+          colors: {
+            brand: '#2563eb',
+            up: '#ef4444',
+            down: '#0d9488',
+          }
+        }
+      }
+    };
+  </script>
+  <style>
+    body {
+      background-color: #f8fafc;
+      color: #0f172a;
+      -webkit-font-smoothing: antialiased;
+    }
+    /* Custom subtle range slider */
+    input[type="range"] {
+      -webkit-appearance: none;
+      appearance: none;
+      height: 6px;
+      border-radius: 9999px;
+      background: #e2e8f0;
+      outline: none;
+    }
+    input[type="range"]::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 16px;
+      height: 16px;
+      border-radius: 50%;
+      background: #2563eb;
+      cursor: pointer;
+      border: 2px solid #ffffff;
+      box-shadow: 0 1px 3px rgba(15, 23, 42, 0.25);
+      transition: transform 0.12s ease;
+    }
+    input[type="range"]::-webkit-slider-thumb:hover {
+      transform: scale(1.15);
+    }
+    .math-var {
+      font-family: 'Times New Roman', Georgia, serif;
+      font-style: italic;
+    }
+    .tab-panel {
+      animation: fadeIn 0.22s ease-out;
+    }
+    @keyframes fadeIn {
+      from { opacity: 0; transform: translateY(4px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col">
+
+  <!-- Header -->
+  <header class="bg-white border-b border-slate-200 sticky top-0 z-30">
+    <div class="max-w-6xl mx-auto px-4 sm:px-6 py-4">
+      <div class="flex flex-col md:flex-row md:items-center md:justify-between gap-2">
+        <div>
+          <div class="flex items-center gap-2">
+            <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-blue-50 text-blue-700 border border-blue-200">
+              交互式科研指南
+            </span>
+            <span class="text-xs text-slate-500 font-mono">Google DeepMind · CellGemma</span>
+          </div>
+          <h1 class="text-xl sm:text-2xl font-bold tracking-tight text-slate-900 mt-1">
+            CellGemma 理论思路与算法过程交互式指南
+          </h1>
+          <p class="text-sm text-slate-600 mt-0.5">
+            屏蔽底层硬件优化，通过手算实验与论文原图复现（Fig 1a–1c）透彻理解残差扰动建模
+          </p>
+        </div>
+      </div>
+
+      <!-- 4-Step Tab Navigation -->
+      <nav class="mt-4 flex gap-2 overflow-x-auto pb-1 no-scrollbar" aria-label="学习模块导航">
+        <button onclick="switchTab(0)" id="tab-btn-0" class="tab-btn flex-shrink-0 px-3.5 py-2 rounded-lg text-sm font-medium transition-all border">
+          <span class="font-mono text-xs mr-1.5 opacity-75">01</span>5 基因残差手算
+        </button>
+        <button onclick="switchTab(1)" id="tab-btn-1" class="tab-btn flex-shrink-0 px-3.5 py-2 rounded-lg text-sm font-medium transition-all border">
+          <span class="font-mono text-xs mr-1.5 opacity-75">02</span>原生词元与多模态先验
+        </button>
+        <button onclick="switchTab(2)" id="tab-btn-2" class="tab-btn flex-shrink-0 px-3.5 py-2 rounded-lg text-sm font-medium transition-all border">
+          <span class="font-mono text-xs mr-1.5 opacity-75">03</span>两阶段解耦与非负约束
+        </button>
+        <button onclick="switchTab(3)" id="tab-btn-3" class="tab-btn flex-shrink-0 px-3.5 py-2 rounded-lg text-sm font-medium transition-all border">
+          <span class="font-mono text-xs mr-1.5 opacity-75">04</span>评测复盘与 CAR T 闭环
+        </button>
+      </nav>
+    </div>
+  </header>
+
+  <!-- Main Content -->
+  <main class="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 py-6 sm:py-8">
+
+    <!-- ==================== MODULE 1 ==================== -->
+    <section id="panel-0" class="tab-panel space-y-6">
+      <!-- Formula Banner -->
+      <div class="bg-white rounded-xl border border-slate-200 p-5 shadow-sm">
+        <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+          <div>
+            <h2 class="text-lg font-bold text-slate-900">模块 1：5 基因迷你细胞手算实验室（复现 Fig 1a）</h2>
+            <p class="text-sm text-slate-600 mt-1">
+              为了避开“均值陷阱”，CellGemma 不直接预测完整的扰动后表达谱，而是先算出群体均值基准线，再强迫模型只预测细胞偏离均值的<strong class="text-slate-900">稀疏残差</strong>。
+            </p>
+          </div>
+          <div class="flex flex-wrap gap-3 bg-slate-50 border border-slate-200 rounded-lg px-4 py-3 text-sm font-mono shrink-0">
+            <div>
+              <span class="text-slate-500">残差分解：</span>
+              <span class="font-semibold text-slate-900">Δy = y<sub>post</sub> − y<sub>ctrl</sub> = μ<sub>global</sub> + δ<sub>res</sub></span>
+            </div>
+            <div class="hidden sm:block text-slate-300">|</div>
+            <div>
+              <span class="text-slate-500">均值基准：</span>
+              <span class="font-semibold text-blue-700">x<sub>baseline</sub> = max(0, y<sub>ctrl</sub> + μ<sub>global</sub>)</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Preset Buttons -->
+        <div class="mt-4 pt-4 border-t border-slate-100 flex flex-wrap items-center gap-2">
+          <span class="text-xs font-semibold text-slate-500 uppercase tracking-wider mr-1">预设生物场景：</span>
+          <button onclick="applyPreset('resistant')" class="preset-btn px-3 py-1.5 rounded-lg text-xs font-medium bg-blue-50 text-blue-700 border border-blue-200 hover:bg-blue-100 transition">
+            默认：耐药肿瘤细胞（与均值分化大）
+          </button>
+          <button onclick="applyPreset('sensitive')" class="preset-btn px-3 py-1.5 rounded-lg text-xs font-medium bg-slate-100 text-slate-700 border border-slate-200 hover:bg-slate-200 transition">
+            常规敏感细胞（接近均值）
+          </button>
+          <button onclick="applyPreset('gpnmb')" class="preset-btn px-3 py-1.5 rounded-lg text-xs font-medium bg-slate-100 text-slate-700 border border-slate-200 hover:bg-slate-200 transition">
+            极端抗原上调（如 GPNMB 激活）
+          </button>
+        </div>
+      </div>
+
+      <!-- Lab Grid -->
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+        <!-- Left: 5 Gene Sliders -->
+        <div class="lg:col-span-5 bg-white rounded-xl border border-slate-200 p-5 shadow-sm">
+          <div class="flex items-center justify-between mb-3">
+            <h3 class="text-sm font-bold text-slate-900">调节 5 基因表达参数</h3>
+            <span class="text-xs text-slate-500">拖动滑块实时重算</span>
+          </div>
+          <div id="gene-sliders-container" class="space-y-4">
+            <!-- Dynamically generated sliders -->
+          </div>
+        </div>
+
+        <!-- Right: Grouped Bar Chart + Live Prompt -->
+        <div class="lg:col-span-7 space-y-6">
+          <!-- Chart Card -->
+          <div class="bg-white rounded-xl border border-slate-200 p-5 shadow-sm">
+            <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+              <h3 class="text-sm font-bold text-slate-900">表达变化拆解图（Δy vs μ<sub>global</sub> vs δ<sub>res</sub>）</h3>
+              <div class="flex items-center gap-3 text-xs">
+                <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-sm bg-slate-400 inline-block"></span>原始变化 Δy</span>
+                <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-sm bg-blue-500 inline-block"></span>均值偏移 μ<sub>global</sub></span>
+                <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-sm bg-red-500 inline-block"></span><span class="w-2.5 h-2.5 rounded-sm bg-teal-600 inline-block -ml-1"></span>特异性残差 δ<sub>res</sub></span>
+              </div>
+            </div>
+            <div id="m1-chart-container" class="w-full overflow-x-auto">
+              <!-- SVG Chart injected here -->
+            </div>
+          </div>
+
+          <!-- Prompt Preview Card -->
+          <div class="bg-white rounded-xl border border-slate-200 p-5 shadow-sm">
+            <div class="flex items-center justify-between mb-3">
+              <h3 class="text-sm font-bold text-slate-900">实时生成的 CellGemma 输入 / 目标序列</h3>
+              <span class="text-xs font-mono text-slate-500">阈值 |δ<sub>res</sub>| ≥ 0.5</span>
+            </div>
+            <div class="bg-slate-900 text-slate-100 rounded-lg p-4 font-mono text-xs sm:text-sm space-y-3 leading-relaxed">
+              <div>
+                <span class="text-slate-400 select-none">Source (按 y_ctrl 降序):</span>
+                <div id="prompt-source" class="text-slate-200 mt-1"></div>
+              </div>
+              <div class="border-t border-slate-800 pt-2.5">
+                <span class="text-blue-400 select-none">Mean Global prediction (按 x_baseline 降序):</span>
+                <div id="prompt-baseline" class="text-blue-200 mt-1"></div>
+              </div>
+              <div class="border-t border-slate-800 pt-2.5">
+                <span class="text-amber-400 select-none">Target (按 |δ_res| 排序的带符号残差序列):</span>
+                <div id="prompt-target" class="flex flex-wrap gap-2 mt-2"></div>
+              </div>
+              <div class="border-t border-slate-800 pt-2.5 flex flex-wrap items-center gap-2 text-xs">
+                <span class="text-slate-500">已滤除背景噪音 (|δ_res| &lt; 0.5):</span>
+                <div id="prompt-filtered" class="flex flex-wrap gap-1.5"></div>
+              </div>
+            </div>
+            <p class="text-xs text-slate-500 mt-3">
+              <strong>直觉要点：</strong>在“常规敏感细胞”场景下，绝大多数基因的残差接近 0，被直接滤除，模型无需浪费容量去记忆通用应激；而在“耐药”或“GPNMB 激活”场景下，真正决定生物学差异的基因会以高信噪比的 <span class="text-red-600 font-mono font-semibold">+GENE</span> / <span class="text-teal-700 font-mono font-semibold">-GENE</span> 形式凸显出来。
+            </p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== MODULE 2 ==================== -->
+    <section id="panel-1" class="tab-panel hidden space-y-6">
+      <!-- Tokenizer Comparison -->
+      <div class="bg-white rounded-xl border border-slate-200 p-5 shadow-sm">
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
+          <div>
+            <h2 class="text-lg font-bold text-slate-900">模块 2：基因原生词元化与多模态先验（复现 Fig 1a）</h2>
+            <p class="text-sm text-slate-600 mt-1">
+              点击下方基因标签，对比标准 BPE 分词器与 CellGemma 282K 基因原生词表的编码效率差异。
+            </p>
+          </div>
+          <div id="compression-badge" class="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg bg-blue-50 border border-blue-200 text-blue-800 text-sm font-semibold shrink-0">
+            <!-- Dynamically updated -->
+          </div>
+        </div>
+
+        <!-- Gene Selector Chips -->
+        <div class="flex flex-wrap items-center gap-2 mb-5 pb-4 border-b border-slate-100">
+          <span class="text-xs font-semibold text-slate-500 mr-1">选择输入基因：</span>
+          <div id="gene-selector-chips" class="flex flex-wrap gap-2"></div>
+        </div>
+
+        <!-- Comparison Boxes -->
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-5">
+          <!-- Standard BPE -->
+          <div class="rounded-xl border border-slate-200 bg-slate-50 p-4">
+            <div class="flex items-center justify-between mb-3">
+              <span class="text-sm font-bold text-slate-800">标准 BPE 分词器（普通 LLM）</span>
+              <span id="bpe-count" class="text-xs font-mono px-2 py-0.5 rounded bg-slate-200 text-slate-700"></span>
+            </div>
+            <div id="bpe-tokens" class="flex flex-wrap gap-1.5 min-h-[60px] items-start"></div>
+            <p class="text-xs text-slate-500 mt-3">
+              基因名被切碎成无生物学意义的字母与数字碎片，既破坏语义身份，又导致 1,000 基因细胞句子迅速撑爆上下文窗口。
+            </p>
+          </div>
+
+          <!-- CellGemma Native -->
+          <div class="rounded-xl border border-blue-200 bg-blue-50/40 p-4">
+            <div class="flex items-center justify-between mb-3">
+              <span class="text-sm font-bold text-blue-900">CellGemma 282K 基因原生词表</span>
+              <span id="native-count" class="text-xs font-mono px-2 py-0.5 rounded bg-blue-100 text-blue-800"></span>
+            </div>
+            <div id="native-tokens" class="flex flex-wrap gap-2 min-h-[60px] items-start"></div>
+            <p class="text-xs text-blue-800/80 mt-3">
+              为约 20,000 个人类蛋白编码基因分配专属 Token，实现「1 基因 = 1 词元」，带来 2x–5x 序列压缩与完整语义保留。
+            </p>
+          </div>
+        </div>
+      </div>
+
+      <!-- Multimodal Perturbation Priors -->
+      <div class="bg-white rounded-xl border border-slate-200 p-5 shadow-sm">
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-5">
+          <div>
+            <h3 class="text-base font-bold text-slate-900">多模态扰动先验的统一文本序列化</h3>
+            <p class="text-sm text-slate-600 mt-0.5">
+              无需外挂复杂 GNN，将小分子结构或蛋白互作网络统一转为文本序列，由 Transformer 自注意力直接完成跨模态推理。
+            </p>
+          </div>
+          <div class="inline-flex rounded-lg bg-slate-100 p-1 border border-slate-200 shrink-0">
+            <button onclick="switchPriorMode('drug')" id="prior-btn-drug" class="px-3 py-1.5 rounded-md text-xs font-semibold transition">
+              小分子药物模式
+            </button>
+            <button onclick="switchPriorMode('ppi')" id="prior-btn-ppi" class="px-3 py-1.5 rounded-md text-xs font-semibold transition">
+              基因 / 细胞因子模式
+            </button>
+          </div>
+        </div>
+
+        <!-- Drug Mode -->
+        <div id="prior-panel-drug" class="grid grid-cols-1 lg:grid-cols-12 gap-5 items-center">
+          <div class="lg:col-span-5 bg-slate-50 rounded-xl border border-slate-200 p-4 flex flex-col items-center">
+            <span class="text-xs font-semibold text-slate-500 mb-2">NVP-BHG712 分子骨架示意图（EPHA2 抑制剂）</span>
+            <!-- Clean schematic SVG of NVP-BHG712 -->
+            <svg viewBox="0 0 320 170" class="w-full max-w-[300px] h-auto">
+              <!-- Pyrazolopyrimidine core -->
+              <polygon points="110,60 135,45 160,60 160,90 135,105 110,90" fill="#eff6ff" stroke="#2563eb" stroke-width="2"/>
+              <polygon points="82,68 110,60 110,90 82,82" fill="#eff6ff" stroke="#2563eb" stroke-width="2"/>
+              <!-- Pyridine ring left -->
+              <line x1="82" y1="75" x2="55" y2="75" stroke="#475569" stroke-width="2"/>
+              <polygon points="20,60 40,50 55,65 55,85 40,100 20,90" fill="#f8fafc" stroke="#475569" stroke-width="2"/>
+              <text x="37" y="80" text-anchor="middle" font-size="10" fill="#2563eb" font-weight="bold">N</text>
+              <!-- Amide linker & Phenyl-CF3 right -->
+              <line x1="160" y1="75" x2="195" y2="75" stroke="#475569" stroke-width="2"/>
+              <text x="177" y="68" text-anchor="middle" font-size="9" fill="#0f172a" font-family="monospace">NH-CO</text>
+              <polygon points="195,60 220,45 245,60 245,90 220,105 195,90" fill="#fef2f2" stroke="#ef4444" stroke-width="2"/>
+              <!-- CF3 group -->
+              <line x1="245" y1="60" x2="275" y2="48" stroke="#ef4444" stroke-width="2"/>
+              <text x="292" y="51" text-anchor="middle" font-size="11" fill="#ef4444" font-weight="bold" font-family="monospace">CF₃</text>
+              <!-- Methyl group -->
+              <line x1="135" y1="105" x2="135" y2="132" stroke="#0d9488" stroke-width="2"/>
+              <text x="135" y="146" text-anchor="middle" font-size="10" fill="#0d9488" font-weight="bold" font-family="monospace">CH₃</text>
+              <!-- Labels -->
+              <text x="135" y="79" text-anchor="middle" font-size="9" fill="#1e40af" font-weight="bold">核心杂环</text>
+              <text x="220" y="79" text-anchor="middle" font-size="9" fill="#991b1b" font-weight="bold">三氟甲苯基</text>
+            </svg>
+          </div>
+          <div class="lg:col-span-7 space-y-3">
+            <div class="text-xs font-semibold text-slate-500 uppercase tracking-wider">序列化后的输入文本片段</div>
+            <div class="bg-slate-900 text-slate-100 rounded-xl p-4 font-mono text-xs sm:text-sm leading-relaxed break-all">
+              <div><span class="text-slate-400">Perturbation Type:</span> <span class="text-emerald-400">Small Molecule</span></div>
+              <div class="mt-1.5"><span class="text-slate-400">Drug Name:</span> <span class="text-blue-300 font-semibold">NVP-BHG712</span></div>
+              <div class="mt-1.5"><span class="text-slate-400">Concentration:</span> <span class="text-amber-300">10.0 uM</span></div>
+              <div class="mt-1.5">
+                <span class="text-slate-400">SMILES:</span>
+                <span class="text-rose-300">CC1=CC(=CC=C1NC(=O)C2=CC(=CC=C2)C(F)(F)F)C3=NN(C4=NC=NC(=C34)N)C5=CC=CN=C5</span>
+              </div>
+            </div>
+            <p class="text-xs text-slate-600 leading-relaxed">
+              当遇到训练集里从未见过的新化合物或新作用机制（MoA）时，模型可以直接从 <strong>SMILES 分子子结构</strong> 与浓度信息中提取化学线索，泛化预测其下游转录组残差。
+            </p>
+          </div>
+        </div>
+
+        <!-- PPI Mode -->
+        <div id="prior-panel-ppi" class="hidden grid grid-cols-1 lg:grid-cols-12 gap-5 items-center">
+          <div class="lg:col-span-6 bg-slate-50 rounded-xl border border-slate-200 p-4">
+            <div class="flex items-center justify-between mb-2">
+              <span class="text-xs font-semibold text-slate-600">点击任意靶点节点，高亮其 1-hop 蛋白互作邻域</span>
+              <span id="ppi-selected-label" class="text-xs font-mono text-blue-700 font-semibold"></span>
+            </div>
+            <svg id="ppi-svg" viewBox="0 0 420 230" class="w-full h-auto select-none">
+              <defs>
+                <marker id="arrow-default" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                  <path d="M 0 1 L 10 5 L 0 9 z" fill="#94a3b8" />
+                </marker>
+                <marker id="arrow-active" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                  <path d="M 0 1 L 10 5 L 0 9 z" fill="#2563eb" />
+                </marker>
+              </defs>
+              <g id="ppi-edges"></g>
+              <g id="ppi-nodes"></g>
+            </svg>
+          </div>
+          <div class="lg:col-span-6 space-y-3">
+            <div class="text-xs font-semibold text-slate-500 uppercase tracking-wider">实时拼装的 Knowledge Graph Sentence</div>
+            <div id="ppi-sentence-box" class="bg-slate-900 text-slate-100 rounded-xl p-4 font-mono text-xs sm:text-sm space-y-2 leading-relaxed min-h-[140px]">
+              <!-- Dynamically populated -->
+            </div>
+            <p class="text-xs text-slate-600 leading-relaxed">
+              对于基因敲除（CRISPR）或细胞因子刺激，CellGemma 将靶点在蛋白互作网络（PPI）中的局部邻域翻译为结构化句子，让 Transformer 直接在上下文中完成通路信号的多跳推理。
+            </p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== MODULE 3 ==================== -->
+    <section id="panel-2" class="tab-panel hidden space-y-6">
+      <!-- Two-Stage Decoupling Flow -->
+      <div class="bg-white rounded-xl border border-slate-200 p-5 shadow-sm">
+        <h2 class="text-lg font-bold text-slate-900">模块 3：两阶段解耦与 ExpressionDecoder 非负物理约束</h2>
+        <p class="text-sm text-slate-600 mt-1 mb-5">
+          点击下方流程中的任意模块，查看 CellGemma 为何将“离散组合推理”与“连续数值校准”拆分为两个独立阶段。
+        </p>
+
+        <div class="grid grid-cols-1 md:grid-cols-11 gap-3 items-center">
+          <button onclick="selectStage(0)" id="stage-card-0" class="md:col-span-3 text-left p-4 rounded-xl border-2 transition-all">
+            <div class="text-xs font-mono font-semibold text-blue-600 mb-1">STAGE 1 · 跨数据集共享</div>
+            <div class="text-sm font-bold text-slate-900">CellGemma 主干模型</div>
+            <div class="text-xs text-slate-500 mt-1">输出离散排序的 +GENE / -GENE 残差序列</div>
+          </button>
+
+          <div class="hidden md:flex md:col-span-1 justify-center text-slate-400 font-bold text-lg">→</div>
+
+          <button onclick="selectStage(1)" id="stage-card-1" class="md:col-span-3 text-left p-4 rounded-xl border-2 transition-all">
+            <div class="text-xs font-mono font-semibold text-amber-600 mb-1">BRIDGE · 特征编码</div>
+            <div class="text-sm font-bold text-slate-900">残差排序特征提取</div>
+            <div class="text-xs text-slate-500 mt-1">将符号排序 + 基线表达 c 转为数值特征</div>
+          </button>
+
+          <div class="hidden md:flex md:col-span-1 justify-center text-slate-400 font-bold text-lg">→</div>
+
+          <button onclick="selectStage(2)" id="stage-card-2" class="md:col-span-3 text-left p-4 rounded-xl border-2 transition-all">
+            <div class="text-xs font-mono font-semibold text-teal-600 mb-1">STAGE 2 · 数据集专属</div>
+            <div class="text-sm font-bold text-slate-900">轻量 ExpressionDecoder</div>
+            <div class="text-xs text-slate-500 mt-1">MLP + 非负激活，映射回连续 Δ 与 LFC</div>
+          </button>
+        </div>
+
+        <!-- Trade-off Explanation Box -->
+        <div id="stage-detail-box" class="mt-4 bg-slate-50 border border-slate-200 rounded-xl p-4 text-sm text-slate-700 leading-relaxed">
+          <!-- Dynamically filled -->
+        </div>
+      </div>
+
+      <!-- Interactive Non-Negative Activation Plotter -->
+      <div class="bg-white rounded-xl border border-slate-200 p-5 shadow-sm">
+        <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-3 mb-4">
+          <div>
+            <h3 class="text-base font-bold text-slate-900">交互式非负物理约束激活函数绘图仪</h3>
+            <p class="text-xs sm:text-sm text-slate-600 mt-0.5">
+              基因表达量必须满足物理非负性（y<sub>post</sub> = c + Δ ≥ 0）。观察 CellGemma 的按基线缩放类 ELU 如何在负半轴平滑逼近 −c 且永不梯度消失。
+            </p>
+          </div>
+          <div class="bg-blue-50 border border-blue-200 rounded-lg px-3.5 py-2 font-mono text-xs text-blue-900 shrink-0">
+            <div>x &gt; 0 : Δ = x + ε</div>
+            <div>x ≤ 0 : Δ = c · (exp(x / c) − 1) + ε</div>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+          <!-- Controls + Live Metrics -->
+          <div class="lg:col-span-4 space-y-4">
+            <div class="bg-slate-50 rounded-xl border border-slate-200 p-4 space-y-4">
+              <div>
+                <div class="flex justify-between text-xs font-semibold mb-1">
+                  <span class="text-slate-700">基线表达量 c</span>
+                  <span id="val-c" class="font-mono text-blue-700">2.0</span>
+                </div>
+                <input id="slider-c" type="range" min="0.5" max="5.0" step="0.1" value="2.0" class="w-full" oninput="updateActivationPlot()" />
+              </div>
+              <div>
+                <div class="flex justify-between text-xs font-semibold mb-1">
+                  <span class="text-slate-700">MLP 原始输出 x</span>
+                  <span id="val-x" class="font-mono text-blue-700">-2.0</span>
+                </div>
+                <input id="slider-x" type="range" min="-6.0" max="6.0" step="0.1" value="-2.0" class="w-full" oninput="updateActivationPlot()" />
+              </div>
+
+              <!-- Curve toggles -->
+              <div class="pt-3 border-t border-slate-200 space-y-2 text-xs">
+                <div class="font-semibold text-slate-600 mb-1">显示曲线：</div>
+                <label class="flex items-center gap-2 cursor-pointer">
+                  <input type="checkbox" id="toggle-elu" checked onchange="updateActivationPlot()" class="rounded text-blue-600" />
+                  <span class="w-4 h-0.5 bg-blue-600 inline-block"></span>
+                  <span>CellGemma 缩放类 ELU</span>
+                </label>
+                <label class="flex items-center gap-2 cursor-pointer">
+                  <input type="checkbox" id="toggle-relu" checked onchange="updateActivationPlot()" class="rounded text-slate-600" />
+                  <span class="w-4 h-0.5 border-t-2 border-dashed border-slate-500 inline-block"></span>
+                  <span>粗暴 ReLU 截断 (max(x, −c))</span>
+                </label>
+                <label class="flex items-center gap-2 cursor-pointer">
+                  <input type="checkbox" id="toggle-linear" checked onchange="updateActivationPlot()" class="rounded text-red-600" />
+                  <span class="w-4 h-0.5 border-t-2 border-dotted border-red-500 inline-block"></span>
+                  <span>无约束线性输出 (Δ = x)</span>
+                </label>
+              </div>
+            </div>
+
+            <!-- Live Readout -->
+            <div class="bg-white rounded-xl border border-slate-200 p-4 space-y-2.5 text-xs">
+              <div class="font-bold text-slate-900 text-sm">当前点实时数值（缩放类 ELU）</div>
+              <div class="flex justify-between py-1 border-b border-slate-100">
+                <span class="text-slate-500">预测变化量 Δ</span>
+                <span id="readout-delta" class="font-mono font-bold text-blue-700"></span>
+              </div>
+              <div class="flex justify-between py-1 border-b border-slate-100">
+                <span class="text-slate-500">最终表达量 y<sub>post</sub> = c + Δ</span>
+                <span id="readout-ypost" class="font-mono font-bold text-teal-700"></span>
+              </div>
+              <div class="flex justify-between py-1 border-b border-slate-100">
+                <span class="text-slate-500">当前点导数 dΔ/dx</span>
+                <span id="readout-grad" class="font-mono font-bold text-slate-800"></span>
+              </div>
+              <div id="readout-note" class="text-slate-600 leading-relaxed pt-1"></div>
+            </div>
+          </div>
+
+          <!-- SVG Plot -->
+          <div class="lg:col-span-8 bg-slate-50 rounded-xl border border-slate-200 p-3">
+            <svg id="activation-svg" viewBox="0 0 600 360" class="w-full h-auto"></svg>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== MODULE 4 ==================== -->
+    <section id="panel-3" class="tab-panel hidden space-y-6">
+      <!-- Fig 1b Benchmark -->
+      <div class="bg-white rounded-xl border border-slate-200 p-5 shadow-sm">
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
+          <div>
+            <h2 class="text-lg font-bold text-slate-900">模块 4：评测复盘与 CAR T 湿实验闭环（复现 Fig 1b &amp; 1c）</h2>
+            <p class="text-sm text-slate-600 mt-1">
+              32 个未见分布外（OOD）测试集上的综合表现：CellGemma 是目前唯一稳定跨越“均值陷阱”的广覆盖模型。
+            </p>
+          </div>
+          <button onclick="toggleMetricView()" id="metric-toggle-btn" class="px-3.5 py-2 rounded-lg text-xs font-semibold bg-amber-50 text-amber-800 border border-amber-200 hover:bg-amber-100 transition shrink-0">
+            查看指标反转现象（Pearson Δ vs ROC-AUC）
+          </button>
+        </div>
+
+        <!-- Default View: Normalized Recovery -->
+        <div id="bench-recovery-view">
+          <div id="recovery-chart-container" class="w-full overflow-x-auto"></div>
+        </div>
+
+        <!-- Reversal View: Pearson vs ROC-AUC -->
+        <div id="bench-reversal-view" class="hidden space-y-4">
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-5">
+            <div class="bg-slate-50 rounded-xl border border-slate-200 p-4">
+              <div class="text-sm font-bold text-slate-900 mb-3">全局表达变化相关性（Normalized Pearson Δ）</div>
+              <div class="space-y-3">
+                <div>
+                  <div class="flex justify-between text-xs mb-1">
+                    <span class="font-semibold text-blue-700">CellGemma (4.5B 有效参数)</span>
+                    <span class="font-mono font-bold text-blue-700">48.9%</span>
+                  </div>
+                  <div class="w-full bg-slate-200 rounded-full h-3"><div class="bg-blue-600 h-3 rounded-full" style="width: 48.9%"></div></div>
+                </div>
+                <div>
+                  <div class="flex justify-between text-xs mb-1">
+                    <span class="font-semibold text-slate-600">C2S-Scale (27B 参数)</span>
+                    <span class="font-mono font-bold text-slate-600">16.2%</span>
+                  </div>
+                  <div class="w-full bg-slate-200 rounded-full h-3"><div class="bg-slate-400 h-3 rounded-full" style="width: 16.2%"></div></div>
+                </div>
+              </div>
+            </div>
+
+            <div class="bg-slate-50 rounded-xl border border-slate-200 p-4">
+              <div class="text-sm font-bold text-slate-900 mb-3">单点差异基因识别（DEG ROC-AUC）</div>
+              <div class="space-y-3">
+                <div>
+                  <div class="flex justify-between text-xs mb-1">
+                    <span class="font-semibold text-blue-700">CellGemma (4.5B 有效参数)</span>
+                    <span class="font-mono font-bold text-blue-700">0.544</span>
+                  </div>
+                  <div class="w-full bg-slate-200 rounded-full h-3"><div class="bg-blue-600 h-3 rounded-full" style="width: 54.4%"></div></div>
+                </div>
+                <div>
+                  <div class="flex justify-between text-xs mb-1">
+                    <span class="font-semibold text-slate-700">C2S-Scale (27B 参数)</span>
+                    <span class="font-mono font-bold text-slate-700">0.635</span>
+                  </div>
+                  <div class="w-full bg-slate-200 rounded-full h-3"><div class="bg-amber-500 h-3 rounded-full" style="width: 63.5%"></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="bg-amber-50/70 border border-amber-200 rounded-xl p-4 text-xs sm:text-sm text-amber-950 leading-relaxed">
+            <strong>技术解读：</strong>为什么会出现指标反转？CellGemma 的残差排序目标优先优化的是<strong>整体调控谱的幅度校准与方向相关性（Pearson Δ）</strong>；而更大的 C2S-Scale 27B 在纯粹的二分类差异基因召回（ROC-AUC）上略占优势。工程落地选型时，必须明确你的下游任务更看重全局转录组偏移，还是单个标志物基因的二元开关。
+          </div>
+        </div>
+      </div>
+
+      <!-- Fig 1c Wet-Lab Closed Loop -->
+      <div class="bg-white rounded-xl border border-slate-200 p-5 shadow-sm">
+        <h3 class="text-base font-bold text-slate-900 mb-1">论文 Fig 1c：GPNMB 靶向 CAR T 增敏湿实验闭环</h3>
+        <p class="text-sm text-slate-600 mb-5">
+          通过“全基因组虚拟敲除 ∩ 万级小分子虚拟筛选”的靶点—药物一致性交叉验证，筛出能上调甲状腺癌表面 GPNMB 抗原的增敏小分子。
+        </p>
+
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+          <!-- Funnel & Concordant Pairs -->
+          <div class="lg:col-span-6 space-y-4">
+            <div class="bg-slate-50 rounded-xl border border-slate-200 p-4">
+              <div class="grid grid-cols-2 gap-3 text-center">
+                <div class="bg-white rounded-lg border border-slate-200 p-3">
+                  <div class="text-xs text-slate-500">虚拟基因敲除筛选</div>
+                  <div class="text-lg font-bold font-mono text-blue-700 mt-0.5">20,000 基因</div>
+                </div>
+                <div class="bg-white rounded-lg border border-slate-200 p-3">
+                  <div class="text-xs text-slate-500">虚拟小分子筛选</div>
+                  <div class="text-lg font-bold font-mono text-teal-700 mt-0.5">15,000 化合物</div>
+                </div>
+              </div>
+              <div class="text-center my-2 text-xs font-semibold text-slate-500">▼ 靶点—药物一致性交叉验证（Concordant Pairs） ▼</div>
+              <div class="grid grid-cols-3 gap-2">
+                <button onclick="selectPair(0)" id="pair-btn-0" class="p-2.5 rounded-lg border text-left transition">
+                  <div class="text-xs font-mono font-bold text-slate-900">EPHA2</div>
+                  <div class="text-[11px] text-blue-700 truncate">↔ NVP-BHG712</div>
+                </button>
+                <button onclick="selectPair(1)" id="pair-btn-1" class="p-2.5 rounded-lg border text-left transition">
+                  <div class="text-xs font-mono font-bold text-slate-900">PPARA</div>
+                  <div class="text-[11px] text-blue-700 truncate">↔ Tesaglitazar</div>
+                </button>
+                <button onclick="selectPair(2)" id="pair-btn-2" class="p-2.5 rounded-lg border text-left transition">
+                  <div class="text-xs font-mono font-bold text-slate-900">PIK3CB</div>
+                  <div class="text-[11px] text-blue-700 truncate">↔ TGX-221</div>
+                </button>
+              </div>
+              <div id="pair-detail" class="mt-3 text-xs text-slate-700 bg-white rounded-lg border border-slate-200 p-3 leading-relaxed"></div>
+            </div>
+          </div>
+
+          <!-- Thyroid Cancer Cell Line Wet-Lab Bar Chart -->
+          <div class="lg:col-span-6 bg-slate-50 rounded-xl border border-slate-200 p-4 flex flex-col justify-between">
+            <div>
+              <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+                <span class="text-xs font-bold text-slate-800">49 小时后相对初始肿瘤面积（%）</span>
+                <div class="inline-flex rounded-lg bg-white p-0.5 border border-slate-200">
+                  <button onclick="selectCellLine('B-CPAP')" id="cl-btn-B-CPAP" class="px-2.5 py-1 rounded-md text-xs font-semibold transition">B-CPAP</button>
+                  <button onclick="selectCellLine('IHH-4')" id="cl-btn-IHH-4" class="px-2.5 py-1 rounded-md text-xs font-semibold transition">IHH-4</button>
+                  <button onclick="selectCellLine('TPC-1')" id="cl-btn-TPC-1" class="px-2.5 py-1 rounded-md text-xs font-semibold transition">TPC-1</button>
+                </div>
+              </div>
+              <div id="wetlab-bars" class="space-y-4 my-4"></div>
+            </div>
+            <div id="wetlab-note" class="text-xs text-slate-600 bg-white rounded-lg border border-slate-200 p-3 leading-relaxed"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Bottom Prev / Next Navigation -->
+    <div class="mt-8 pt-5 border-t border-slate-200 flex items-center justify-between">
+      <button onclick="stepTab(-1)" id="btn-prev" class="px-4 py-2 rounded-lg text-sm font-medium border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed transition">
+        ← 上一步
+      </button>
+      <div id="step-indicator" class="text-xs font-mono text-slate-500">1 / 4</div>
+      <button onclick="stepTab(1)" id="btn-next" class="px-4 py-2 rounded-lg text-sm font-medium bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-40 disabled:cursor-not-allowed transition">
+        下一步 →
+      </button>
+    </div>
+  </main>
+
+  <script>
+    /* ============================================================
+     * GLOBAL STATE & TAB NAVIGATION
+     * ============================================================ */
+    let currentTab = 0;
+    const totalTabs = 4;
+
+    function switchTab(idx) {
+      currentTab = idx;
+      for (let i = 0; i < totalTabs; i++) {
+        const panel = document.getElementById(`panel-${i}`);
+        const btn = document.getElementById(`tab-btn-${i}`);
+        if (i === idx) {
+          panel.classList.remove('hidden');
+          btn.className = 'tab-btn flex-shrink-0 px-3.5 py-2 rounded-lg text-sm font-semibold transition-all border bg-blue-600 text-white border-blue-600 shadow-sm';
+        } else {
+          panel.classList.add('hidden');
+          btn.className = 'tab-btn flex-shrink-0 px-3.5 py-2 rounded-lg text-sm font-medium transition-all border bg-white text-slate-600 border-slate-200 hover:bg-slate-50 hover:text-slate-900';
+        }
+      }
+      document.getElementById('btn-prev').disabled = idx === 0;
+      document.getElementById('btn-next').disabled = idx === totalTabs - 1;
+      document.getElementById('step-indicator').textContent = `${idx + 1} / ${totalTabs}`;
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+
+    function stepTab(delta) {
+      const next = currentTab + delta;
+      if (next >= 0 && next < totalTabs) switchTab(next);
+    }
+
+    /* ============================================================
+     * MODULE 1: 5-GENE MINI CELL RESIDUAL LAB
+     * ============================================================ */
+    const m1Presets = {
+      resistant: [
+        { name: 'TP53',   y_ctrl: 4.5, mu: 1.5,  y_post: 6.1 },
+        { name: 'MYC',    y_ctrl: 7.2, mu: -2.0, y_post: 7.5 },
+        { name: 'GPNMB',  y_ctrl: 2.0, mu: 0.4,  y_post: 5.8 },
+        { name: 'CDKN1A', y_ctrl: 3.1, mu: 2.2,  y_post: 3.3 },
+        { name: 'BCL2',   y_ctrl: 6.0, mu: -1.2, y_post: 6.4 },
+      ],
+      sensitive: [
+        { name: 'TP53',   y_ctrl: 4.5, mu: 1.8,  y_post: 6.4 },
+        { name: 'MYC',    y_ctrl: 7.0, mu: -2.5, y_post: 4.3 },
+        { name: 'GPNMB',  y_ctrl: 2.2, mu: 0.3,  y_post: 2.6 },
+        { name: 'CDKN1A', y_ctrl: 3.0, mu: 2.4,  y_post: 5.5 },
+        { name: 'BCL2',   y_ctrl: 5.8, mu: -1.5, y_post: 4.4 },
+      ],
+      gpnmb: [
+        { name: 'TP53',   y_ctrl: 4.2, mu: 0.8,  y_post: 5.1 },
+        { name: 'MYC',    y_ctrl: 6.8, mu: -1.2, y_post: 3.8 },
+        { name: 'GPNMB',  y_ctrl: 1.8, mu: 0.5,  y_post: 8.6 },
+        { name: 'CDKN1A', y_ctrl: 3.5, mu: 1.5,  y_post: 6.4 },
+        { name: 'BCL2',   y_ctrl: 5.0, mu: -0.8, y_post: 4.1 },
+      ]
+    };
+
+    let genesState = JSON.parse(JSON.stringify(m1Presets.resistant));
+
+    function applyPreset(key) {
+      genesState = JSON.parse(JSON.stringify(m1Presets[key]));
+      renderGeneSliders();
+      updateM1Visuals();
+    }
+
+    function renderGeneSliders() {
+      const container = document.getElementById('gene-sliders-container');
+      container.innerHTML = genesState.map((g, idx) => `
+        <div class="p-3 rounded-lg bg-slate-50 border border-slate-200/80 space-y-2">
+          <div class="flex items-center justify-between">
+            <span class="font-mono font-bold text-sm text-slate-900">${g.name}</span>
+            <span id="gene-res-badge-${idx}" class="font-mono text-xs px-2 py-0.5 rounded-full font-semibold"></span>
+          </div>
+          <div class="grid grid-cols-3 gap-2.5 text-[11px]">
+            <div>
+              <div class="flex justify-between text-slate-600 mb-0.5">
+                <span>y<sub>ctrl</sub></span>
+                <span id="lbl-ctrl-${idx}" class="font-mono font-semibold text-slate-800">${g.y_ctrl.toFixed(1)}</span>
+              </div>
+              <input type="range" min="0" max="10" step="0.1" value="${g.y_ctrl}" class="w-full" oninput="onGeneSlider(${idx}, 'y_ctrl', this.value)" />
+            </div>
+            <div>
+              <div class="flex justify-between text-blue-700 mb-0.5">
+                <span>μ<sub>global</sub></span>
+                <span id="lbl-mu-${idx}" class="font-mono font-semibold">${g.mu >= 0 ? '+' : ''}${g.mu.toFixed(1)}</span>
+              </div>
+              <input type="range" min="-4" max="4" step="0.1" value="${g.mu}" class="w-full" oninput="onGeneSlider(${idx}, 'mu', this.value)" />
+            </div>
+            <div>
+              <div class="flex justify-between text-slate-600 mb-0.5">
+                <span>y<sub>post</sub></span>
+                <span id="lbl-post-${idx}" class="font-mono font-semibold text-slate-800">${g.y_post.toFixed(1)}</span>
+              </div>
+              <input type="range" min="0" max="12" step="0.1" value="${g.y_post}" class="w-full" oninput="onGeneSlider(${idx}, 'y_post', this.value)" />
+            </div>
+          </div>
+        </div>
+      `).join('');
+    }
+
+    function onGeneSlider(idx, field, val) {
+      genesState[idx][field] = parseFloat(val);
+      if (field === 'y_ctrl') document.getElementById(`lbl-ctrl-${idx}`).textContent = genesState[idx].y_ctrl.toFixed(1);
+      if (field === 'mu') {
+        const v = genesState[idx].mu;
+        document.getElementById(`lbl-mu-${idx}`).textContent = `${v >= 0 ? '+' : ''}${v.toFixed(1)}`;
+      }
+      if (field === 'y_post') document.getElementById(`lbl-post-${idx}`).textContent = genesState[idx].y_post.toFixed(1);
+      updateM1Visuals();
+    }
+
+    function updateM1Visuals() {
+      const computed = genesState.map((g, idx) => {
+        const deltaY = g.y_post - g.y_ctrl;
+        const xBase = Math.max(0, g.y_ctrl + g.mu);
+        const deltaRes = deltaY - g.mu;
+        // Update badge
+        const badge = document.getElementById(`gene-res-badge-${idx}`);
+        if (badge) {
+          if (deltaRes >= 0.5) {
+            badge.className = 'font-mono text-xs px-2 py-0.5 rounded-full font-semibold bg-red-50 text-red-700 border border-red-200';
+            badge.textContent = `δ_res: +${deltaRes.toFixed(1)}`;
+          } else if (deltaRes <= -0.5) {
+            badge.className = 'font-mono text-xs px-2 py-0.5 rounded-full font-semibold bg-teal-50 text-teal-700 border border-teal-200';
+            badge.textContent = `δ_res: ${deltaRes.toFixed(1)}`;
+          } else {
+            badge.className = 'font-mono text-xs px-2 py-0.5 rounded-full font-medium bg-slate-200 text-slate-600';
+            badge.textContent = `δ_res: ${deltaRes >= 0 ? '+' : ''}${deltaRes.toFixed(1)} (滤除)`;
+          }
+        }
+        return { ...g, deltaY, xBase, deltaRes };
+      });
+
+      // 1. Render SVG Grouped Bar Chart
+      const W = 540, H = 220;
+      const padL = 40, padR = 16, padT = 18, padB = 34;
+      const plotW = W - padL - padR;
+      const plotH = H - padT - padB;
+      const maxAbs = Math.max(5, ...computed.flatMap(d => [Math.abs(d.deltaY), Math.abs(d.mu), Math.abs(d.deltaRes)]));
+      const yZero = padT + plotH / 2;
+      const scaleY = (v) => yZero - (v / maxAbs) * (plotH / 2 - 6);
+
+      const groupW = plotW / computed.length;
+      const barW = Math.min(20, groupW * 0.24);
+
+      let svg = `<svg viewBox="0 0 ${W} ${H}" class="w-full h-auto">`;
+      // Grid lines
+      [-maxAbs, -maxAbs / 2, 0, maxAbs / 2, maxAbs].forEach(val => {
+        const y = scaleY(val);
+        svg += `<line x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}" stroke="${val === 0 ? '#64748b' : '#e2e8f0'}" stroke-width="${val === 0 ? 1.5 : 1}" ${val !== 0 ? 'stroke-dasharray="3,3"' : ''}/>`;
+        svg += `<text x="${padL - 6}" y="${y + 3}" text-anchor="end" font-size="10" fill="#64748b" font-family="monospace">${val > 0 ? '+' : ''}${val.toFixed(1)}</text>`;
+      });
+
+      computed.forEach((d, i) => {
+        const cx = padL + i * groupW + groupW / 2;
+        const bars = [
+          { val: d.deltaY, color: '#94a3b8', offset: -barW - 2 },
+          { val: d.mu, color: '#3b82f6', offset: 0 },
+          { val: d.deltaRes, color: d.deltaRes >= 0 ? '#ef4444' : '#0d9488', offset: barW + 2 },
+        ];
+        bars.forEach(b => {
+          const yTop = b.val >= 0 ? scaleY(b.val) : yZero;
+          const h = Math.max(1, Math.abs(scaleY(b.val) - yZero));
+          svg += `<rect x="${cx + b.offset - barW / 2}" y="${yTop}" width="${barW}" height="${h}" rx="2" fill="${b.color}" opacity="0.92"/>`;
+        });
+        svg += `<text x="${cx}" y="${H - 10}" text-anchor="middle" font-size="11" font-weight="600" fill="#1e293b" font-family="monospace">${d.name}</text>`;
+      });
+      svg += `</svg>`;
+      document.getElementById('m1-chart-container').innerHTML = svg;
+
+      // 2. Update Prompt Preview
+      const sourceSorted = [...computed].sort((a, b) => b.y_ctrl - a.y_ctrl);
+      const baseSorted = [...computed].sort((a, b) => b.xBase - a.xBase);
+      const targetSorted = [...computed].sort((a, b) => Math.abs(b.deltaRes) - Math.abs(a.deltaRes));
+
+      document.getElementById('prompt-source').textContent = sourceSorted.map(d => `${d.name}(${d.y_ctrl.toFixed(1)})`).join('  ');
+      document.getElementById('prompt-baseline').textContent = baseSorted.map(d => `${d.name}(${d.xBase.toFixed(1)})`).join('  ');
+
+      const kept = targetSorted.filter(d => Math.abs(d.deltaRes) >= 0.5);
+      const filtered = targetSorted.filter(d => Math.abs(d.deltaRes) < 0.5);
+
+      const targetEl = document.getElementById('prompt-target');
+      if (kept.length === 0) {
+        targetEl.innerHTML = `<span class="text-slate-400 italic">（无显著残差，预测结果与群体均值一致）</span>`;
+      } else {
+        targetEl.innerHTML = kept.map(d => {
+          const isUp = d.deltaRes > 0;
+          const cls = isUp
+            ? 'bg-red-500/20 text-red-300 border border-red-500/40'
+            : 'bg-teal-500/20 text-teal-300 border border-teal-500/40';
+          return `<span class="px-2.5 py-1 rounded-md font-semibold ${cls}">${isUp ? '+' : '-'}${d.name} <span class="opacity-75 text-[11px]">(${isUp ? '+' : ''}${d.deltaRes.toFixed(1)})</span></span>`;
+        }).join('');
+      }
+
+      const filteredEl = document.getElementById('prompt-filtered');
+      if (filtered.length === 0) {
+        filteredEl.innerHTML = `<span class="text-slate-600">无</span>`;
+      } else {
+        filteredEl.innerHTML = filtered.map(d => `<span class="px-2 py-0.5 rounded bg-slate-800 text-slate-400">${d.name}</span>`).join('');
+      }
+    }
+
+    /* ============================================================
+     * MODULE 2: GENE-NATIVE TOKENIZATION & MULTIMODAL PRIORS
+     * ============================================================ */
+    const geneBpeMap = {
+      BCL2L11: ['B', 'CL', '2', 'L', '11'],
+      CDKN1A:  ['CD', 'KN', '1', 'A'],
+      GPNMB:   ['G', 'PN', 'MB'],
+      TP53:    ['TP', '53'],
+      PIK3CB:  ['PI', 'K', '3', 'CB'],
+      EPHA2:   ['EP', 'HA', '2'],
+    };
+    let selectedGenes = ['BCL2L11', 'CDKN1A', 'GPNMB', 'EPHA2'];
+
+    const bpeChipColors = [
+      'bg-rose-100 text-rose-800 border-rose-200',
+      'bg-amber-100 text-amber-800 border-amber-200',
+      'bg-emerald-100 text-emerald-800 border-emerald-200',
+      'bg-sky-100 text-sky-800 border-sky-200',
+      'bg-purple-100 text-purple-800 border-purple-200',
+    ];
+
+    function toggleGeneToken(gene) {
+      if (selectedGenes.includes(gene)) {
+        if (selectedGenes.length > 1) {
+          selectedGenes = selectedGenes.filter(g => g !== gene);
+        }
+      } else {
+        selectedGenes.push(gene);
+      }
+      renderTokenizer();
+    }
+
+    function renderTokenizer() {
+      // Chips
+      const chipsEl = document.getElementById('gene-selector-chips');
+      chipsEl.innerHTML = Object.keys(geneBpeMap).map(gene => {
+        const active = selectedGenes.includes(gene);
+        return `<button onclick="toggleGeneToken('${gene}')" class="px-3 py-1 rounded-full text-xs font-mono font-semibold border transition ${
+          active ? 'bg-blue-600 text-white border-blue-600' : 'bg-white text-slate-600 border-slate-300 hover:bg-slate-50'
+        }">${gene}</button>`;
+      }).join('');
+
+      // BPE Tokens
+      let bpeTotal = 0;
+      let bpeHtml = '';
+      selectedGenes.forEach((gene, gIdx) => {
+        const parts = geneBpeMap[gene];
+        bpeTotal += parts.length;
+        parts.forEach((p, pIdx) => {
+          const c = bpeChipColors[(gIdx + pIdx) % bpeChipColors.length];
+          bpeHtml += `<span class="px-2 py-1 rounded border text-xs font-mono font-medium ${c}">${p}</span>`;
+        });
+        bpeHtml += `<span class="text-slate-300 self-center mx-0.5">|</span>`;
+      });
+      document.getElementById('bpe-tokens').innerHTML = bpeHtml;
+      document.getElementById('bpe-count').textContent = `${bpeTotal} Tokens`;
+
+      // Native Tokens
+      const nativeTotal = selectedGenes.length;
+      document.getElementById('native-tokens').innerHTML = selectedGenes.map(gene => `
+        <span class="px-3 py-1 rounded-md border border-blue-300 bg-blue-600 text-white text-xs font-mono font-semibold shadow-sm">&lt;${gene}&gt;</span>
+      `).join('');
+      document.getElementById('native-count').textContent = `${nativeTotal} Tokens`;
+
+      // Compression Ratio
+      const ratio = (bpeTotal / nativeTotal).toFixed(2);
+      document.getElementById('compression-badge').innerHTML = `<span>序列压缩率：</span><span class="font-mono text-base">${ratio}x</span>`;
+    }
+
+    // Prior Mode Switcher
+    function switchPriorMode(mode) {
+      const drugBtn = document.getElementById('prior-btn-drug');
+      const ppiBtn = document.getElementById('prior-btn-ppi');
+      const drugPanel = document.getElementById('prior-panel-drug');
+      const ppiPanel = document.getElementById('prior-panel-ppi');
+      if (mode === 'drug') {
+        drugBtn.className = 'px-3 py-1.5 rounded-md text-xs font-semibold bg-white text-blue-700 shadow-sm';
+        ppiBtn.className = 'px-3 py-1.5 rounded-md text-xs font-semibold text-slate-600 hover:text-slate-900';
+        drugPanel.classList.remove('hidden');
+        ppiPanel.classList.add('hidden');
+      } else {
+        ppiBtn.className = 'px-3 py-1.5 rounded-md text-xs font-semibold bg-white text-blue-700 shadow-sm';
+        drugBtn.className = 'px-3 py-1.5 rounded-md text-xs font-semibold text-slate-600 hover:text-slate-900';
+        ppiPanel.classList.remove('hidden');
+        drugPanel.classList.add('hidden');
+        renderPPIGraph();
+      }
+    }
+
+    // PPI Graph Data
+    const ppiNodes = [
+      { id: 'BCL2L11', x: 75,  y: 115 },
+      { id: 'BCL2',    x: 205, y: 60 },
+      { id: 'BAX',     x: 205, y: 175 },
+      { id: 'MCL1',    x: 345, y: 60 },
+      { id: 'EPHA2',   x: 345, y: 175 },
+      { id: 'GPNMB',   x: 275, y: 118 },
+    ];
+    const ppiEdges = [
+      { from: 'BCL2L11', to: 'BCL2',  rel: 'inhibition / binding' },
+      { from: 'BCL2L11', to: 'BAX',   rel: 'activation' },
+      { from: 'BCL2',    to: 'MCL1',  rel: 'functional co-regulation' },
+      { from: 'BCL2',    to: 'BAX',   rel: 'inhibition' },
+      { from: 'EPHA2',   to: 'GPNMB', rel: 'pathway suppression' },
+      { from: 'EPHA2',   to: 'MCL1',  rel: 'survival signaling' },
+    ];
+    let selectedPPINode = 'BCL2L11';
+
+    function selectPPINode(id) {
+      selectedPPINode = id;
+      renderPPIGraph();
+    }
+
+    function renderPPIGraph() {
+      const edgesG = document.getElementById('ppi-edges');
+      const nodesG = document.getElementById('ppi-nodes');
+      const nodeMap = Object.fromEntries(ppiNodes.map(n => [n.id, n]));
+
+      const activeEdges = ppiEdges.filter(e => e.from === selectedPPINode || e.to === selectedPPINode);
+      const neighborSet = new Set([selectedPPINode]);
+      activeEdges.forEach(e => { neighborSet.add(e.from); neighborSet.add(e.to); });
+
+      edgesG.innerHTML = ppiEdges.map(e => {
+        const a = nodeMap[e.from], b = nodeMap[e.to];
+        const isActive = e.from === selectedPPINode || e.to === selectedPPINode;
+        // Shorten line to stop at circle border (r=26)
+        const dx = b.x - a.x, dy = b.y - a.y;
+        const dist = Math.hypot(dx, dy);
+        const r = 27;
+        const x1 = a.x + (dx / dist) * r;
+        const y1 = a.y + (dy / dist) * r;
+        const x2 = b.x - (dx / dist) * (r + 4);
+        const y2 = b.y - (dy / dist) * (r + 4);
+        return `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${isActive ? '#2563eb' : '#cbd5e1'}" stroke-width="${isActive ? 2.5 : 1.5}" marker-end="url(#${isActive ? 'arrow-active' : 'arrow-default'})"/>`;
+      }).join('');
+
+      nodesG.innerHTML = ppiNodes.map(n => {
+        const isSelected = n.id === selectedPPINode;
+        const isNeighbor = neighborSet.has(n.id);
+        const fill = isSelected ? '#2563eb' : (isNeighbor ? '#eff6ff' : '#ffffff');
+        const stroke = isSelected ? '#1d4ed8' : (isNeighbor ? '#2563eb' : '#94a3b8');
+        const textFill = isSelected ? '#ffffff' : (isNeighbor ? '#1e3a8a' : '#475569');
+        return `
+          <g class="cursor-pointer" onclick="selectPPINode('${n.id}')">
+            <circle cx="${n.x}" cy="${n.y}" r="26" fill="${fill}" stroke="${stroke}" stroke-width="${isSelected ? 2.5 : 1.8}"/>
+            <text x="${n.x}" y="${n.y + 4}" text-anchor="middle" font-size="9.5" font-weight="700" font-family="monospace" fill="${textFill}">${n.id}</text>
+          </g>
+        `;
+      }).join('');
+
+      document.getElementById('ppi-selected-label').textContent = `当前靶点: ${selectedPPINode}`;
+
+      // Render Knowledge Graph Sentence
+      const box = document.getElementById('ppi-sentence-box');
+      let html = `<div class="text-slate-400">Perturbation Target: <span class="text-blue-300 font-semibold">${selectedPPINode}</span></div>`;
+      html += `<div class="text-slate-400 text-xs mt-1">Knowledge Graph Context:</div>`;
+      activeEdges.forEach(e => {
+        html += `<div class="pl-2 border-l-2 border-blue-500 text-slate-100">
+          <span class="text-amber-300 font-semibold">${e.from}</span>
+          <span class="text-slate-400"> —[${e.rel}]—► </span>
+          <span class="text-teal-300 font-semibold">${e.to}</span>
+        </div>`;
+      });
+      box.innerHTML = html;
+    }
+
+    /* ============================================================
+     * MODULE 3: TWO-STAGE DECOUPLING & ACTIVATION PLOTTER
+     * ============================================================ */
+    const stageDetails = [
+      {
+        title: 'Stage 1（CellGemma 主干）：为何只输出离散排序？',
+        text: '语言模型最擅长在离散符号空间中做高阶共表达与通路组合推理。如果强行让 LLM 自回归地吐出两万个精确浮点数，不仅生成极慢、数值校准极不稳定，还会被不同测序平台的文库深度差异带偏。让主干专心预测跨平台通用的 +GENE / -GENE 残差排序，才能最大化泛化能力。'
+      },
+      {
+        title: '特征衔接：离散排序如何变成连续特征？',
+        text: '将 Stage 1 输出的带符号差异基因排序转化为基因维度的稀疏排序得分特征，并与该细胞的基线表达量 c 拼接。这样既保留了主干模型推断出的调控方向与相对强弱，又为后续幅度还原提供了细胞自身的基线尺度参考。'
+      },
+      {
+        title: 'Stage 2（ExpressionDecoder）：为何按数据集独立训练？',
+        text: '不同单细胞数据集（如 Tahoe、L1000、SciPlex）的测序深度、基因捕获率和噪声分布差异巨大。为每个数据集配一个极轻量的 MLP（BatchNorm1d + Linear + ReLU）专门负责“平台量纲校准”，再用非负激活函数映射回连续 Δ 与 LFC，是兼顾跨平台通用性与单数据集精度的老道权衡。'
+      }
+    ];
+
+    function selectStage(idx) {
+      for (let i = 0; i < 3; i++) {
+        const card = document.getElementById(`stage-card-${i}`);
+        if (i === idx) {
+          card.className = 'md:col-span-3 text-left p-4 rounded-xl border-2 border-blue-600 bg-blue-50/50 shadow-sm transition-all';
+        } else {
+          card.className = 'md:col-span-3 text-left p-4 rounded-xl border-2 border-slate-200 bg-white hover:border-slate-300 transition-all';
+        }
+      }
+      const d = stageDetails[idx];
+      document.getElementById('stage-detail-box').innerHTML = `<strong class="text-slate-900">${d.title}</strong><p class="mt-1">${d.text}</p>`;
+    }
+
+    function updateActivationPlot() {
+      const c = parseFloat(document.getElementById('slider-c').value);
+      const xCur = parseFloat(document.getElementById('slider-x').value);
+      const showElu = document.getElementById('toggle-elu').checked;
+      const showRelu = document.getElementById('toggle-relu').checked;
+      const showLin = document.getElementById('toggle-linear').checked;
+
+      document.getElementById('val-c').textContent = c.toFixed(1);
+      document.getElementById('val-x').textContent = (xCur >= 0 ? '+' : '') + xCur.toFixed(1);
+
+      const eps = 1e-4;
+      const eluFn = (x) => x > 0 ? x + eps : c * (Math.exp(x / c) - 1) + eps;
+      const eluGrad = (x) => x > 0 ? 1.0 : Math.exp(x / c);
+      const reluFn = (x) => Math.max(x, -c);
+
+      // Update Readout
+      const dCur = eluFn(xCur);
+      const yPost = c + dCur;
+      const gCur = eluGrad(xCur);
+
+      document.getElementById('readout-delta').textContent = `${dCur >= 0 ? '+' : ''}${dCur.toFixed(3)}`;
+      document.getElementById('readout-ypost').textContent = `${yPost.toFixed(3)} (> 0)`;
+      document.getElementById('readout-grad').textContent = gCur.toFixed(4);
+
+      const noteEl = document.getElementById('readout-note');
+      if (xCur < -c) {
+        noteEl.innerHTML = `<span class="text-blue-700 font-semibold">负半轴深区：</span>ReLU 截断在此处已完全变平（梯度 = 0，死神经元）；而缩放类 ELU 仍保持平滑梯度 (${gCur.toFixed(4)})，且保证 y<sub>post</sub> 严格大于 0。`;
+      } else if (Math.abs(xCur) < 0.25) {
+        noteEl.innerHTML = `<span class="text-teal-700 font-semibold">零点附近：</span>x = 0 处左右导数严格相等（均为 1.0），全程光滑可微，无尖点震荡。`;
+      } else {
+        noteEl.innerHTML = `<span class="text-slate-700 font-semibold">正常区：</span>正半轴保持线性直通（梯度 = 1），不压缩高幅度上调信号。`;
+      }
+
+      // Draw SVG Coordinate System
+      const W = 600, H = 360;
+      const padL = 50, padR = 24, padT = 22, padB = 36;
+      const plotW = W - padL - padR;
+      const plotH = H - padT - padB;
+      const xMin = -6, xMax = 6;
+      const yMin = -6, yMax = 6;
+
+      const sx = (x) => padL + ((x - xMin) / (xMax - xMin)) * plotW;
+      const sy = (y) => padT + ((yMax - y) / (yMax - yMin)) * plotH;
+
+      let svg = '';
+
+      // Illegal negative expression region (Delta < -c)
+      const yAsym = sy(-c);
+      svg += `<rect x="${padL}" y="${yAsym}" width="${plotW}" height="${Math.max(0, sy(yMin) - yAsym)}" fill="#fee2e2" opacity="0.65"/>`;
+      svg += `<text x="${padL + 10}" y="${Math.min(sy(yMin) - 8, yAsym + 16)}" font-size="11" fill="#b91c1c" font-weight="600">非法负表达区 (y_post = c + Δ &lt; 0)</text>`;
+
+      // Grid lines
+      for (let gx = -6; gx <= 6; gx += 2) {
+        const px = sx(gx);
+        svg += `<line x1="${px}" y1="${padT}" x2="${px}" y2="${H - padB}" stroke="${gx === 0 ? '#64748b' : '#e2e8f0'}" stroke-width="${gx === 0 ? 1.5 : 1}"/>`;
+        svg += `<text x="${px}" y="${H - 14}" text-anchor="middle" font-size="10" fill="#64748b" font-family="monospace">${gx}</text>`;
+      }
+      for (let gy = -6; gy <= 6; gy += 2) {
+        const py = sy(gy);
+        svg += `<line x1="${padL}" y1="${py}" x2="${W - padR}" y2="${py}" stroke="${gy === 0 ? '#64748b' : '#e2e8f0'}" stroke-width="${gy === 0 ? 1.5 : 1}"/>`;
+        svg += `<text x="${padL - 8}" y="${py + 3}" text-anchor="end" font-size="10" fill="#64748b" font-family="monospace">${gy}</text>`;
+      }
+
+      // Asymptote line Delta = -c
+      svg += `<line x1="${padL}" y1="${yAsym}" x2="${W - padR}" y2="${yAsym}" stroke="#ef4444" stroke-width="1.5" stroke-dasharray="5,4"/>`;
+      svg += `<text x="${W - padR - 4}" y="${yAsym - 6}" text-anchor="end" font-size="10.5" fill="#dc2626" font-family="monospace" font-weight="600">物理下界 Δ = -c (-${c.toFixed(1)})</text>`;
+
+      // Helper to build path
+      const makePath = (fn) => {
+        let pts = [];
+        for (let x = xMin; x <= xMax; x += 0.1) {
+          const y = fn(x);
+          if (y >= yMin && y <= yMax) {
+            pts.push(`${sx(x).toFixed(1)},${sy(y).toFixed(1)}`);
+          }
+        }
+        return pts.length ? `M ${pts.join(' L ')}` : '';
+      };
+
+      if (showLin) {
+        svg += `<path d="${makePath(x => x)}" fill="none" stroke="#ef4444" stroke-width="1.8" stroke-dasharray="2,4" opacity="0.8"/>`;
+      }
+      if (showRelu) {
+        svg += `<path d="${makePath(reluFn)}" fill="none" stroke="#64748b" stroke-width="2" stroke-dasharray="6,4"/>`;
+      }
+      if (showElu) {
+        svg += `<path d="${makePath(eluFn)}" fill="none" stroke="#2563eb" stroke-width="3"/>`;
+      }
+
+      // Current Point Marker
+      const pxCur = sx(xCur);
+      const pyCur = sy(dCur);
+      svg += `<line x1="${pxCur}" y1="${sy(0)}" x2="${pxCur}" y2="${pyCur}" stroke="#2563eb" stroke-width="1" stroke-dasharray="3,3" opacity="0.6"/>`;
+      svg += `<line x1="${sx(0)}" y1="${pyCur}" x2="${pxCur}" y2="${pyCur}" stroke="#2563eb" stroke-width="1" stroke-dasharray="3,3" opacity="0.6"/>`;
+      svg += `<circle cx="${pxCur}" cy="${pyCur}" r="6" fill="#2563eb" stroke="#ffffff" stroke-width="2"/>`;
+
+      // Axis labels
+      svg += `<text x="${W - padR}" y="${sy(0) - 6}" text-anchor="end" font-size="11" fill="#334155" font-weight="600">x (MLP 输出)</text>`;
+      svg += `<text x="${sx(0) + 6}" y="${padT + 10}" font-size="11" fill="#334155" font-weight="600">Δ (表达变化)</text>`;
+
+      document.getElementById('activation-svg').innerHTML = svg;
+    }
+
+    /* ============================================================
+     * MODULE 4: BENCHMARK & WET-LAB CLOSED LOOP
+     * ============================================================ */
+    const benchmarkData = [
+      { name: 'Upper Bound (实验复现上限)', val: 100.0, color: '#cbd5e1', text: '#475569' },
+      { name: 'CellGemma (4.5B 有效)',     val: 48.9,  color: '#2563eb', text: '#1d4ed8', bold: true },
+      { name: 'Mean Shift (均值基线)',     val: 32.7,  color: '#f59e0b', text: '#b45309' },
+      { name: 'TxPert',                    val: 30.8,  color: '#94a3b8', text: '#475569' },
+      { name: 'GEARS',                     val: 25.9,  color: '#94a3b8', text: '#475569' },
+      { name: 'C2S-Scale 27B',             val: 16.2,  color: '#94a3b8', text: '#475569' },
+      { name: 'scGPT',                     val: 12.8,  color: '#94a3b8', text: '#475569' },
+    ];
+
+    function renderRecoveryChart() {
+      const W = 680, H = 260;
+      const padL = 185, padR = 55, padT = 26, padB = 24;
+      const plotW = W - padL - padR;
+      const plotH = H - padT - padB;
+      const rowH = plotH / benchmarkData.length;
+
+      let svg = `<svg viewBox="0 0 ${W} ${H}" class="w-full h-auto">`;
+
+      // Mean Shift threshold vertical line (32.7%)
+      const xThresh = padL + (32.7 / 100) * plotW;
+      svg += `<line x1="${xThresh}" y1="${padT - 8}" x2="${xThresh}" y2="${H - padB + 4}" stroke="#d97706" stroke-width="1.5" stroke-dasharray="4,4"/>`;
+      svg += `<text x="${xThresh + 4}" y="${padT - 10}" font-size="10.5" fill="#b45309" font-weight="600">均值陷阱门槛 (32.7%)</text>`;
+
+      benchmarkData.forEach((d, i) => {
+        const y = padT + i * rowH + 5;
+        const barH = Math.max(14, rowH - 12);
+        const bw = (d.val / 100) * plotW;
+        svg += `<text x="${padL - 10}" y="${y + barH / 2 + 4}" text-anchor="end" font-size="11.5" font-weight="${d.bold ? '700' : '500'}" fill="${d.text}">${d.name}</text>`;
+        svg += `<rect x="${padL}" y="${y}" width="${bw}" height="${barH}" rx="4" fill="${d.color}"/>`;
+        svg += `<text x="${padL + bw + 6}" y="${y + barH / 2 + 4}" font-size="11" font-family="monospace" font-weight="${d.bold ? '700' : '600'}" fill="${d.text}">${d.val.toFixed(1)}%</text>`;
+      });
+
+      svg += `</svg>`;
+      document.getElementById('recovery-chart-container').innerHTML = svg;
+    }
+
+    let showingReversal = false;
+    function toggleMetricView() {
+      showingReversal = !showingReversal;
+      const recView = document.getElementById('bench-recovery-view');
+      const revView = document.getElementById('bench-reversal-view');
+      const btn = document.getElementById('metric-toggle-btn');
+      if (showingReversal) {
+        recView.classList.add('hidden');
+        revView.classList.remove('hidden');
+        btn.textContent = '返回：归一化信号恢复率（Fig 1b）';
+      } else {
+        revView.classList.add('hidden');
+        recView.classList.remove('hidden');
+        btn.textContent = '查看指标反转现象（Pearson Δ vs ROC-AUC）';
+      }
+    }
+
+    // Concordant Pairs
+    const pairsData = [
+      {
+        title: 'EPHA2 敲除 ↔ NVP-BHG712（最终重点验证候选）',
+        desc: 'EPHA2 虚拟敲除与 EPHA2 激酶抑制剂 NVP-BHG712 在甲状腺癌细胞中产生高度一致的转录组残差，均显著上调细胞表面靶点 GPNMB，增强 GPNMB CAR T 杀伤。'
+      },
+      {
+        title: 'PPARA 调控 ↔ Tesaglitazar',
+        desc: '核受体 PPARA 与其激动剂 Tesaglitazar 在脂质代谢与溶酶体/表面蛋白重塑通路上表现出强一致性，同样预测出 GPNMB 表达上调趋势。'
+      },
+      {
+        title: 'PIK3CB 敲除 ↔ TGX-221',
+        desc: 'PI3Kβ 亚基 PIK3CB 的基因扰动与其选择性抑制剂 TGX-221 在下游存活信号抑制与 GPNMB 诱导上高度吻合，作为独立机制的交叉验证候选。'
+      }
+    ];
+
+    function selectPair(idx) {
+      for (let i = 0; i < 3; i++) {
+        const b = document.getElementById(`pair-btn-${i}`);
+        b.className = i === idx
+          ? 'p-2.5 rounded-lg border-2 border-blue-600 bg-blue-50/70 text-left transition'
+          : 'p-2.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-left transition';
+      }
+      document.getElementById('pair-detail').innerHTML = `<strong class="text-slate-900">${pairsData[idx].title}</strong><p class="mt-1">${pairsData[idx].desc}</p>`;
+    }
+
+    // Wet-lab Cell Lines
+    const cellLineData = {
+      'B-CPAP': {
+        vehicle: 80.5,
+        drug: 8.8,
+        note: '<strong>B-CPAP（显著增敏）：</strong>仅使用 CAR T + 溶剂对照组，49 小时后残留肿瘤面积为 80.5%；联合 NVP-BHG712 预处理上调 GPNMB 后，肿瘤面积骤降至 <strong>8.8%</strong>，几乎实现完全清除。'
+      },
+      'IHH-4': {
+        vehicle: 74.0,
+        drug: 29.5,
+        note: '<strong>IHH-4（明显增敏）：</strong>联合 NVP-BHG712 同样带来显著的 CAR T 杀伤增强，残留肿瘤面积较溶剂对照组大幅下降。'
+      },
+      'TPC-1': {
+        vehicle: 68.0,
+        drug: 65.2,
+        note: '<strong>TPC-1（生物学边界警示）：</strong>流式细胞术证实 NVP-BHG712 确实使 TPC-1 表面 GPNMB 蛋白升高了 <strong>2.08 倍</strong>，但最终肿瘤面积无明显差异。这坦诚说明：从 RNA 预测 → 表面蛋白上调 → 真实免疫杀伤，中间仍受细胞系固有抗凋亡/免疫逃逸机制制约。'
+      }
+    };
+
+    function selectCellLine(cl) {
+      ['B-CPAP', 'IHH-4', 'TPC-1'].forEach(name => {
+        const btn = document.getElementById(`cl-btn-${name}`);
+        btn.className = name === cl
+          ? 'px-2.5 py-1 rounded-md text-xs font-semibold bg-blue-600 text-white transition'
+          : 'px-2.5 py-1 rounded-md text-xs font-semibold text-slate-600 hover:bg-slate-100 transition';
+      });
+      const d = cellLineData[cl];
+      document.getElementById('wetlab-bars').innerHTML = `
+        <div>
+          <div class="flex justify-between text-xs mb-1">
+            <span class="font-medium text-slate-700">GPNMB CAR T + 溶剂对照组</span>
+            <span class="font-mono font-bold text-slate-700">${d.vehicle.toFixed(1)}%</span>
+          </div>
+          <div class="w-full bg-slate-200 rounded-full h-4 overflow-hidden">
+            <div class="bg-slate-500 h-4 rounded-full transition-all duration-300" style="width: ${d.vehicle}%"></div>
+          </div>
+        </div>
+        <div>
+          <div class="flex justify-between text-xs mb-1">
+            <span class="font-semibold text-blue-700">GPNMB CAR T + NVP-BHG712 联合组</span>
+            <span class="font-mono font-bold text-blue-700">${d.drug.toFixed(1)}%</span>
+          </div>
+          <div class="w-full bg-slate-200 rounded-full h-4 overflow-hidden">
+            <div class="bg-blue-600 h-4 rounded-full transition-all duration-300" style="width: ${d.drug}%"></div>
+          </div>
+        </div>
+      `;
+      document.getElementById('wetlab-note').innerHTML = d.note;
+    }
+
+    /* ============================================================
+     * INITIALIZE ALL MODULES ON LOAD
+     * ============================================================ */
+    window.addEventListener('DOMContentLoaded', () => {
+      switchTab(0);
+      renderGeneSliders();
+      updateM1Visuals();
+      renderTokenizer();
+      switchPriorMode('drug');
+      selectStage(0);
+      updateActivationPlot();
+      renderRecoveryChart();
+      selectPair(0);
+      selectCellLine('B-CPAP');
+    });
+  </script>
+</body>
+</html>
